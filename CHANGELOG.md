@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 - 2026-12-01
+
+- Add embedded square mini-galaxy via ```` ```galaxy ```` Markdown code blocks, with a top-left `⚙` button that opens a collapsible configuration and presets drawer directly below the square, plus `⌂` reset and `⤢` open full view buttons.
+- Automatically dock, pin, and lock a `Todo.md` sidebar column on startup when `Todo.md` embeds a ```` ```galaxy ```` block (plus command `Dock Todo + Mini Galaxy on the right`), routing star clicks and stray new tabs to the main editor pane.
+- Add pane routing commands (`Set this pane as main`, `Clear main pane`, `Lock this pane`, `Unlock this pane`), galaxy-only popout protection (`Popout → Galaxy-only`), and multi-monitor DPI resize handling.
+
 ## 2.4.1 - 2026-11-09
 
 - Give galaxy popout windows a dark background and remove extra gaps, borders, shadows, and pane resize handles.

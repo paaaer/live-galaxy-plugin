@@ -82,3 +82,111 @@ body.lg-solo-window .workspace-split .workspace-leaf-resize-handle { display: no
 .lg-dragbar button:hover { color: #fff; }
 body:not(.lg-solo-window) .lg-dragbar { display: none; }
 
+/* embedded mini square galaxy (` ```galaxy ` block, e.g. at top of Todo.md) */
+.lg-mini-wrap {
+  width: 100%;
+  max-width: 340px;
+  margin: 0 auto 6px auto;
+}
+.todo-panel .lg-mini-wrap {
+  max-width: 100%;
+  margin: 0 !important;
+}
+.lg-mini-square {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #02020a;
+  border: 1px solid rgba(160, 150, 255, 0.22);
+  box-shadow: inset 0 0 24px rgba(8, 6, 24, 0.75);
+}
+.lg-mini-square canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+.lg-mini-square canvas.lg-pointer { cursor: pointer; }
+.lg-mini-square canvas:focus { outline: none; }
+.lg-mini-cfg-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  opacity: 0.72;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+.lg-mini-square:hover .lg-mini-cfg-btn,
+.lg-mini-cfg-btn.is-active {
+  opacity: 1;
+}
+.lg-mini-cfg-btn.is-active {
+  background: rgba(72, 62, 150, 0.92) !important;
+  border-color: rgba(190, 180, 255, 0.65) !important;
+  color: #ffffff !important;
+}
+.lg-mini-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  gap: 4px;
+  opacity: 0.5;
+  transition: opacity 0.16s ease;
+}
+.lg-mini-square:hover .lg-mini-actions { opacity: 1; }
+.lg-mini-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0 !important;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 5px;
+  cursor: pointer;
+  color: #cfd6ff !important;
+  background: rgba(14, 12, 34, 0.78) !important;
+  border: 1px solid rgba(160, 150, 255, 0.3) !important;
+  box-shadow: none !important;
+}
+.lg-mini-btn:hover {
+  background: rgba(45, 42, 92, 0.92) !important;
+  color: #ffffff !important;
+}
+.lg-mini-config {
+  margin-top: 4px;
+  padding: 6px 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: 8px;
+  background: rgba(10, 8, 26, 0.92);
+  border: 1px solid rgba(160, 150, 255, 0.25);
+  color: #cfd6ff;
+  font-size: 11px;
+}
+.lg-mini-config.is-hidden { display: none !important; }
+.lg-mini-config .lg-row { gap: 3px 5px; margin: 3px 0; }
+.lg-mini-config .lg-row > span:first-child { width: 64px; font-size: 11px; }
+.lg-mini-config .lg-row input[type="text"],
+.lg-mini-config .lg-row select {
+  font-size: 11px;
+  height: 22px;
+  padding: 1px 4px;
+  background: rgba(18, 16, 42, 0.9);
+  color: #e8ecff;
+  border: 1px solid rgba(160, 150, 255, 0.3);
+}
+.lg-mini-config .lg-row button {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.lg-mini-config::-webkit-scrollbar { width: 5px; }
+.lg-mini-config::-webkit-scrollbar-thumb { background: rgba(160, 150, 255, 0.35); border-radius: 3px; }
+

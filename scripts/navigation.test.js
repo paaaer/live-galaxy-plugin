@@ -9,13 +9,24 @@ const context = {
   module: { exports: {} },
   require: (name) => {
     if (name !== "obsidian") throw new Error(`Unexpected dependency: ${name}`);
-    return { Plugin: class {}, ItemView: class {}, Notice: class {} };
+    return {
+      Plugin: class {},
+      ItemView: class {},
+      Notice: class {},
+      MarkdownRenderChild: class {
+        constructor(containerEl) { this.containerEl = containerEl; }
+        registerEvent() {}
+      },
+    };
   },
-  window: { setTimeout: () => 0 },
+  window: { setTimeout: () => 0, devicePixelRatio: 1 },
+  ResizeObserver: class { observe() {} disconnect() {} },
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => {},
   performance,
 };
-vm.runInNewContext(source + "\nmodule.exports.__test = { GalaxyView, DEFAULT_PRESETS };", context);
-const { GalaxyView, DEFAULT_PRESETS } = context.module.exports.__test;
+vm.runInNewContext(source + "\nmodule.exports.__test = { GalaxyView, MiniGalaxyChild, DEFAULT_PRESETS };", context);
+const { GalaxyView, MiniGalaxyChild, DEFAULT_PRESETS } = context.module.exports.__test;
 
 class Element {
   constructor(tag = "div", options = {}) {
@@ -169,4 +180,20 @@ test("Escape resets from canvas, panel, and search without hijacking editable co
   }
   assert.equal(view.searchInput.value, "");
   assert.equal(view.canvas.focused, true);
+});
+
+test("note opening never overwrites Todo.md or locked panes", async () => {
+  const { view } = fixture({ lockedGroups: ["todo-col"] });
+  const { ws, leaf, file, calls } = workspace(view);
+  const todoLeaf = {
+    parent: { id: "todo-col" },
+    getRoot: () => ws.rootSplit,
+    view: { file: { path: "Todo.md" } },
+    getViewState: () => ({ pinned: true, state: { file: "Todo.md" } }),
+    openFile: async () => { throw new Error("must not overwrite Todo.md"); },
+  };
+  ws.getLeavesOfType = () => [todoLeaf];
+  await view.openNode(file, false);
+  assert.equal(calls[0][0], "create");
+  assert.equal(calls[1][0], "open");
 });

@@ -1,6 +1,6 @@
 "use strict";
 const obsidian = require("obsidian");
-const { Plugin, ItemView, Notice } = obsidian;
+const { Plugin, ItemView, Notice, MarkdownRenderChild } = obsidian;
 
 const VIEW_TYPE = "live-graph-view";
 const EXCLUDE = /(^|\/)(Passwords|\.github|\.obsidian)(\/|$)/i;
@@ -305,8 +305,8 @@ class Galaxy {
     this.h = h;
     this.dpr = dpr;
     this.bgCache = null;
-    this.s0 = (Math.min(w * 0.8, h) * 0.46) / this.R;
-    this.cx = w * 0.45;
+    this.s0 = (Math.min(this.mini ? w : w * 0.8, h) * 0.46) / this.R;
+    this.cx = this.mini ? w * 0.5 : w * 0.45;
     this.cy = h * 0.5;
     this.bh.x = this.cx;
     this.bh.y = this.cy;
@@ -2270,22 +2270,24 @@ class Galaxy {
 
   drawTooltip(ctx) {
     const n = this.hover;
-    const text = n.path.replace(/\.md$/, "") + `  ·  ${n.cls}-type star ${n.K} K`;
-    ctx.font = "11px sans-serif";
+    const text = this.mini ? n.name : n.path.replace(/\.md$/, "") + `  ·  ${n.cls}-type star ${n.K} K`;
+    ctx.font = this.mini ? "10.5px sans-serif" : "11px sans-serif";
     ctx.textAlign = "left";
-    const tw = ctx.measureText(text).width + 12;
+    const tw = Math.min(Math.max(40, this.w - 8), ctx.measureText(text).width + 12);
     const m = this.mouse || { x: n.sx, y: n.sy };
-    const bx = clamp(m.x + 14, 4, Math.max(4, this.w - tw - 4));
+    const bx = clamp(m.x + 12, 4, Math.max(4, this.w - tw - 4));
+    const by = clamp(m.y + 12, 4, Math.max(4, this.h - 22));
     ctx.globalAlpha = 0.9;
     ctx.fillStyle = "#0b0a1a";
-    ctx.fillRect(bx, m.y + 12, tw, 20);
+    ctx.fillRect(bx, by, tw, 20);
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#e8ecff";
     ctx.textBaseline = "top";
-    ctx.fillText(text, bx + 6, m.y + 17);
+    ctx.fillText(text, bx + 6, by + 5);
   }
 
   drawLog(ctx, t) {
+    if (this.mini) return;
     const now = performance.now();
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
@@ -2350,6 +2352,11 @@ class GalaxyView extends ItemView {
       const doc = this.containerEl.ownerDocument;
       if (doc !== document) {
         doc.body.addClass("lg-solo-window");
+        doc.documentElement.style.background = "#05040f";
+        try {
+          const w = (doc.defaultView.require ? doc.defaultView.require("electron").remote : null);
+          if (w) w.getCurrentWindow().setBackgroundColor("#05040f");
+        } catch (e) {}
         if (!root.querySelector(".lg-dragbar")) {
           const bar = root.createDiv({ cls: "lg-dragbar" });
           bar.createSpan({ text: "✥ Live Galaxy" });
@@ -2368,6 +2375,32 @@ class GalaxyView extends ItemView {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(wrap);
     this.resize();
+    const win = this.canvas.ownerDocument.defaultView || window;
+    const onWin = () => this.resize();
+    win.addEventListener("resize", onWin);
+    this.register(() => win.removeEventListener("resize", onWin));
+    let mq = null;
+    const watchDpr = () => {
+      if (mq) mq.removeEventListener("change", onDpr);
+      mq = win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`);
+      mq.addEventListener("change", onDpr);
+    };
+    const onDpr = () => {
+      this.resize(); watchDpr();
+      if (win === window) return;
+      // Windows leaves a white frame after a DPI change; a 1px nudge forces a repaint
+      setTimeout(() => {
+        try {
+          const bw = win.require("electron").remote.getCurrentWindow();
+          bw.setBackgroundColor("#05040f");
+          const b = bw.getBounds();
+          bw.setBounds({ x: b.x, y: b.y, width: b.width + 1, height: b.height });
+          bw.setBounds(b);
+        } catch (e) {}
+      }, 150);
+    };
+    watchDpr();
+    this.register(() => { if (mq) mq.removeEventListener("change", onDpr); });
 
     const sched = () => this.scheduleRefresh();
     const v = this.app.vault;
@@ -2648,6 +2681,15 @@ class GalaxyView extends ItemView {
       this.plugin.data.bhStyle = bhSel.value;
       this.plugin.saveData(this.plugin.data);
     });
+    const lockRow = row("Popout");
+    lockRow.title = "A popout showing the galaxy never receives other tabs; they open in the main window instead";
+    const lockCb = lockRow.createEl("input", { type: "checkbox" });
+    lockCb.checked = this.plugin.data.lockPopout !== false;
+    lockRow.appendText(" Galaxy-only (no new tabs)");
+    lockCb.addEventListener("change", () => {
+      this.plugin.data.lockPopout = lockCb.checked;
+      this.plugin.saveData(this.plugin.data);
+    });
     section("Timeline", false);
     const tr = row("Timeline");
     const tlOn = tr.createEl("input", { type: "checkbox" });
@@ -2860,7 +2902,8 @@ class GalaxyView extends ItemView {
 
   resize() {
     const r = this.canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, this.g.Q.dpr);
+    const win = this.canvas.ownerDocument.defaultView || window;
+    const dpr = Math.min(win.devicePixelRatio || 1, this.g.Q.dpr);
     const w = Math.max(100, r.width), h = Math.max(100, r.height);
     this.canvas.width = Math.floor(w * dpr);
     this.canvas.height = Math.floor(h * dpr);
@@ -3006,23 +3049,7 @@ class GalaxyView extends ItemView {
   }
 
   async openNode(node, newTab) {
-    const file = this.app.vault.getAbstractFileByPath(node.path);
-    if (!file) return;
-    const ws = this.app.workspace;
-    const pane = this.plugin.data.mainGroup && this.plugin.findGroup?.(this.plugin.data.mainGroup);
-    let leaf = !newTab && ws.getLeavesOfType("markdown").find((l) =>
-      l.getRoot() === ws.rootSplit && (!pane || l.parent === pane));
-    if (!leaf) {
-      const parent = pane || ws.getMostRecentLeaf(ws.rootSplit)?.parent;
-      leaf = parent ? ws.createLeafInParent(parent, -1) : ws.getLeaf("tab");
-    }
-    const focus = !!this.plugin.data.focusOnClick;
-    await leaf.openFile(file, { active: focus });
-    if (focus) {
-      await ws.revealLeaf(leaf);
-      ws.setActiveLeaf(leaf, { focus: true });
-      leaf.view.containerEl.ownerDocument.defaultView?.focus();
-    }
+    await openNoteInWorkspace(this.app, this.plugin, node.path, newTab);
   }
 
   frame(t) {
@@ -3046,6 +3073,542 @@ class GalaxyView extends ItemView {
   }
 }
 
+async function openNoteInWorkspace(app, plugin, notePath, newTab) {
+  const file = app.vault.getAbstractFileByPath(notePath);
+  if (!file) return;
+  const ws = app.workspace;
+  const locked = new Set((plugin.data && plugin.data.lockedGroups) || []);
+  const pane =
+    (plugin.findMainParent && plugin.findMainParent()) ||
+    (plugin.data && plugin.data.mainGroup && plugin.findGroup?.(plugin.data.mainGroup)) ||
+    null;
+  let leaf = !newTab && ws.getLeavesOfType("markdown").find((l) => {
+    if (l.getRoot() !== ws.rootSplit) return false;
+    const gid = l.parent && l.parent.id ? l.parent.id : null;
+    const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
+    if (path === "Todo.md" || l.getViewState?.()?.pinned || (gid && locked.has(gid))) return false;
+    return !pane || l.parent === pane;
+  });
+  if (!leaf) {
+    const parent = pane || ws.getMostRecentLeaf(ws.rootSplit)?.parent;
+    leaf = parent ? ws.createLeafInParent(parent, -1) : ws.getLeaf("tab");
+    if (plugin.seenLeaves && leaf.id) plugin.seenLeaves.add(leaf.id);
+  }
+  const focus = !!(plugin.data && plugin.data.focusOnClick);
+  await leaf.openFile(file, { active: focus });
+  if (focus) {
+    await ws.revealLeaf(leaf);
+    ws.setActiveLeaf(leaf, { focus: true });
+    leaf.view.containerEl.ownerDocument.defaultView?.focus();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Embedded mini square galaxy (` ```galaxy ` code block in Todo.md)    */
+/* ------------------------------------------------------------------ */
+class MiniGalaxyChild extends MarkdownRenderChild {
+  constructor(containerEl, plugin, source) {
+    super(containerEl);
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.source = source || "";
+    this.g = new Galaxy();
+    this.g.mini = true;
+    this.timer = null;
+    this.hiddenTimer = null;
+    this.raf = null;
+    this.frame = this.frame.bind(this);
+  }
+
+  parseConfig() {
+    const cfg = {};
+    for (const raw of this.source.split(/\r?\n/)) {
+      const m = raw.match(/^\s*([a-zA-Z]+)\s*:\s*(.+?)\s*$/);
+      if (m) cfg[m[1].toLowerCase()] = m[2];
+    }
+    return cfg;
+  }
+
+  onload() {
+    const cfg = this.parseConfig();
+    const root = this.containerEl.createDiv({ cls: "lg-mini-wrap" });
+    // Prevent Live Preview (CodeMirror) from moving the text cursor into the code fence when interacting with canvas or config controls
+    const stopEditor = (e) => e.stopPropagation();
+    root.addEventListener("mousedown", stopEditor);
+    root.addEventListener("click", stopEditor);
+    root.addEventListener("keydown", stopEditor);
+
+    const wrap = root.createDiv({ cls: "lg-mini-square" });
+    this.canvas = wrap.createEl("canvas");
+    this.ctx = this.canvas.getContext("2d");
+
+    // Always-visible top-left configuration button (matches full Live Galaxy's top-left Galaxy panel)
+    const cfgBtn = wrap.createEl("button", {
+      cls: "lg-mini-btn lg-mini-cfg-btn",
+      text: "⚙",
+      attr: { title: "Konfigurera Live Galaxy" },
+    });
+
+    const actions = wrap.createDiv({ cls: "lg-mini-actions" });
+    const homeBtn = actions.createEl("button", { cls: "lg-mini-btn", text: "⌂", attr: { title: "Återställ vy (eller dubbelklicka)" } });
+    homeBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.goHome();
+    });
+    const fullBtn = actions.createEl("button", { cls: "lg-mini-btn", text: "⤢", attr: { title: "Öppna stor Live Galaxy" } });
+    fullBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.plugin.openView();
+    });
+
+    // Collapsible configuration drawer directly below the 1:1 square so the galaxy stays fully visible while tweaking sliders
+    this.cfgPanel = root.createDiv({ cls: "lg-mini-config is-hidden" });
+    cfgBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const open = this.cfgPanel.hasClass("is-hidden");
+      this.cfgPanel.toggleClass("is-hidden", !open);
+      cfgBtn.toggleClass("is-active", open);
+      if (open) this.syncControls();
+    });
+
+    this.buildConfigUI(this.cfgPanel);
+
+    const presetName = cfg.preset || this.plugin.data.current || "Galaxy";
+    const preset = this.plugin.data.presets[presetName] || this.plugin.data.presets[this.plugin.data.current] || DEFAULT_PRESETS.Galaxy;
+    this.applyPreset(preset, true);
+    if (cfg.labels !== undefined) {
+      this.g.opts.labels = cfg.labels === "true";
+      if (this.optCb.labels) this.optCb.labels.checked = this.g.opts.labels;
+    }
+    if (cfg.quality !== undefined) {
+      this.g.setQuality(cfg.quality);
+      if (this.qualSel) this.qualSel.value = cfg.quality;
+    }
+    const initCam = Object.assign({}, this.g.cam);
+    let hasOverride = false;
+    for (const k of ["zoom", "speed", "pitch", "yaw", "spread", "winding", "bhsize"]) {
+      if (cfg[k] !== undefined && Number.isFinite(parseFloat(cfg[k]))) {
+        initCam[k === "bhsize" ? "bhSize" : k] = parseFloat(cfg[k]);
+        hasOverride = true;
+      }
+    }
+    if (hasOverride) {
+      this.g.homeState = initCam;
+      this.g.applyState(initCam, true);
+    }
+    this.g.loadUsage(this.plugin.data.usage);
+
+    this.bindPointer();
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(wrap);
+    this.resize();
+
+    const sched = () => {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.refresh(), 400);
+    };
+    this.registerEvent(this.app.vault.on("create", sched));
+    this.registerEvent(this.app.vault.on("delete", sched));
+    this.registerEvent(this.app.vault.on("rename", sched));
+    this.registerEvent(this.app.metadataCache.on("resolved", sched));
+    this.registerEvent(this.app.metadataCache.on("changed", sched));
+
+    this.plugin.views.add(this);
+    this.refresh();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  goHome() {
+    this.g.follow = null;
+    const s = this.plugin.data.presets[this.plugin.data.current] || DEFAULT_PRESETS.Galaxy;
+    this.applyPreset(s, false);
+  }
+
+  buildConfigUI(panel) {
+    let cur = panel;
+    const row = (label) => {
+      const r = cur.createDiv({ cls: "lg-row" });
+      r.createEl("span", { text: label });
+      return r;
+    };
+    const section = (title, open) => {
+      const st = (this.plugin.data.miniPanelOpen = this.plugin.data.miniPanelOpen || {});
+      const sec = panel.createEl("details", { cls: "lg-sec" });
+      sec.open = st[title] ?? open;
+      sec.createEl("summary", { text: title });
+      sec.addEventListener("toggle", () => {
+        st[title] = sec.open;
+        this.plugin.saveData(this.plugin.data);
+      });
+      cur = sec.createDiv({ cls: "lg-sec-body" });
+    };
+    this.ctl = {};
+    this.optCb = {};
+    this.kindCb = {};
+    let uid = Math.random().toString(36).slice(2, 7);
+    const slider = (key, label, min, max, step) => {
+      const r = row(label);
+      const inp = r.createEl("input", { type: "range" });
+      inp.min = min; inp.max = max; inp.step = step;
+      inp.addEventListener("input", () => {
+        const val = parseFloat(inp.value);
+        this.g.camTween = null;
+        this.g.cam[key] = val;
+        if (key === "density") this.g.reseedLinkParticles();
+      });
+      const neutral = min < 0 && max > 0 ? 0 : { winding: 0.4, density: 1, pspeed: 1, spread: 1.4, zoom: 0.8, bhSize: 1.6 }[key] ?? min;
+      const dl = r.createEl("datalist");
+      dl.id = `lg-mdl-${uid}-${key}`;
+      dl.createEl("option", { value: String(neutral) });
+      inp.setAttribute("list", dl.id);
+      inp.addEventListener("change", () => {
+        if (Math.abs(parseFloat(inp.value) - neutral) <= (max - min) * 0.05) {
+          inp.value = neutral;
+          this.g.camTween = null;
+          this.g.cam[key] = neutral;
+          if (key === "density") this.g.reseedLinkParticles();
+        }
+      });
+      this.ctl[key] = inp;
+    };
+    const toggleRow = (label, items) => {
+      const tg = row(label);
+      for (const [key, text] of items) {
+        const l = tg.createEl("label");
+        const cb = l.createEl("input", { type: "checkbox" });
+        cb.checked = this.g.opts[key];
+        l.appendText(text);
+        this.optCb[key] = cb;
+        cb.addEventListener("change", () => (this.g.opts[key] = cb.checked));
+      }
+    };
+
+    section("Presets", true);
+    const pr = row("Preset");
+    this.presetSel = pr.createEl("select");
+    this.presetSel.addEventListener("change", () => {
+      const name = this.presetSel.value;
+      const s = this.plugin.data.presets[name];
+      if (!s) return;
+      this.plugin.data.current = name;
+      this.plugin.saveData(this.plugin.data);
+      this.applyPreset(s);
+    });
+    const sv = cur.createDiv({ cls: "lg-row" });
+    this.nameInput = sv.createEl("input", { type: "text", placeholder: "Preset name" });
+    sv.createEl("button", { text: "Save" }).addEventListener("click", () => this.savePreset());
+    sv.createEl("button", { text: "Del" }).addEventListener("click", () => this.deletePreset());
+    const act = cur.createDiv({ cls: "lg-row" });
+    act.createEl("button", { text: "Demo" }).addEventListener("click", () => this.demo());
+    act.createEl("button", { text: "Home" }).addEventListener("click", () => this.goHome());
+
+    section("View", true);
+    slider("zoom", "Zoom", 0.15, 40, 0.01);
+    slider("pitch", "Tilt", -1.55, 1.55, 0.01);
+    slider("speed", "Rotation", -6, 6, 0.1);
+    slider("winding", "Winding", 0, 1.5, 0.05);
+    slider("spread", "Spread", 0.6, 3, 0.05);
+    slider("orbit", "Orbits", -3, 3, 0.1);
+    slider("bhSize", "BH size", 0.3, 4, 0.05);
+    const focusRow = row("Focus click");
+    const focusCb = focusRow.createEl("input", { type: "checkbox" });
+    focusCb.checked = !!this.plugin.data.focusOnClick;
+    focusCb.addEventListener("change", () => {
+      this.plugin.data.focusOnClick = focusCb.checked;
+      this.plugin.saveData(this.plugin.data);
+    });
+
+    section("Display", false);
+    toggleRow("Show", [["labels", "Labels"], ["nebula", "Nebula"]]);
+    const bhr = row("Black hole");
+    const bhSel = (this.bhSel = bhr.createEl("select"));
+    for (const [v, text] of [["clean", "Clean"], ["physical", "Lensed disk"], ["classic", "Classic"], ["quasar", "Quasar"], ["gargantua", "Gargantua"]]) bhSel.createEl("option", { text, value: v });
+    bhSel.value = this.plugin.data.bhStyle || "physical";
+    const bjr = row("BH jets");
+    const bjSel = (this.bjSel = bjr.createEl("select"));
+    for (const [v, text] of [["auto", "When feeding"], ["always", "Always"], ["off", "Off"]]) bjSel.createEl("option", { text, value: v });
+    bjSel.value = this.plugin.data.bhJet || "auto";
+    this.g.opts.bhJet = bjSel.value;
+    bjSel.addEventListener("change", () => {
+      this.g.opts.bhJet = bjSel.value;
+      this.plugin.data.bhJet = bjSel.value;
+      this.plugin.saveData(this.plugin.data);
+    });
+    this.g.opts.bhStyle = bhSel.value;
+    bhSel.addEventListener("change", () => {
+      this.g.opts.bhStyle = bhSel.value;
+      this.plugin.data.bhStyle = bhSel.value;
+      this.plugin.saveData(this.plugin.data);
+    });
+
+    section("Links", false);
+    toggleRow("Show", [["links", "Links"], ["orphans", "Orphans"]]);
+    slider("density", "Link flow", 0, 3, 0.1);
+    slider("pspeed", "Flow speed", 0.1, 4, 0.05);
+    const sr = row("Link style");
+    this.styleSel = sr.createEl("select");
+    for (const [v, text] of [["pulse", "Light pulses"], ["ships", "Tiny ships"], ["web", "Cosmic web"], ["glow", "Neon glow"], ["dash", "Flowing dashes"]]) this.styleSel.createEl("option", { text, value: v });
+    this.styleSel.value = this.plugin.data.linkStyle || "pulse";
+    this.g.opts.style = this.styleSel.value;
+    this.styleSel.addEventListener("change", () => {
+      this.g.opts.style = this.styleSel.value;
+      this.plugin.data.linkStyle = this.styleSel.value;
+      this.plugin.saveData(this.plugin.data);
+    });
+    const kr = row("Types");
+    kr.addClass("lg-kinds");
+    for (const [kind, ks] of Object.entries(LINK_KINDS)) {
+      const l = kr.createEl("label");
+      const sw = l.createSpan({ cls: "lg-swatch" });
+      sw.style.background = ks.col;
+      const cb = l.createEl("input", { type: "checkbox" });
+      cb.checked = this.g.kinds[kind];
+      l.appendText(ks.label);
+      this.kindCb[kind] = cb;
+      cb.addEventListener("change", () => (this.g.kinds[kind] = cb.checked));
+    }
+
+    section("Performance", false);
+    const qr = row("Quality");
+    this.qualSel = qr.createEl("select");
+    for (const [v, text] of [["auto", "Auto"], ["0", "Low"], ["1", "Medium"], ["2", "High"], ["3", "Ultra"]]) this.qualSel.createEl("option", { text, value: v });
+    this.qualSel.value = this.plugin.data.quality || "1";
+    this.g.setQuality(this.qualSel.value);
+    this.qualSel.addEventListener("change", () => {
+      this.g.setQuality(this.qualSel.value);
+      this.plugin.data.quality = this.qualSel.value;
+      this.plugin.saveData(this.plugin.data);
+    });
+
+    section("Integrations", false);
+    const integ = (label, key, on, off) => {
+      const r = row(label);
+      const cb = r.createEl("input", { type: "checkbox" });
+      cb.checked = !!this.plugin.data[key];
+      cb.addEventListener("change", () => {
+        this.plugin.data[key] = cb.checked;
+        this.plugin.saveData(this.plugin.data);
+        if (cb.checked) on(); else off();
+      });
+    };
+    integ("Stream API", "serverEnabled", () => this.plugin.startServer(), () => this.plugin.stopServer());
+    integ("REST hook", "hookRestApi", () => this.plugin.hookRestApi(), () => this.plugin.unhookRestApi());
+
+    this.fillPresets();
+  }
+
+  fillPresets() {
+    if (!this.presetSel) return;
+    this.presetSel.empty();
+    for (const name of Object.keys(this.plugin.data.presets)) {
+      const o = this.presetSel.createEl("option", { text: name });
+      o.value = name;
+    }
+    this.presetSel.value = this.plugin.data.current;
+  }
+
+  getSettings() {
+    const g = this.g;
+    return { opts: Object.assign({}, g.opts), kinds: Object.assign({}, g.kinds), quality: this.qualSel ? this.qualSel.value : "1" };
+  }
+
+  applyPreset(s, instant) {
+    const { settings, ...cam } = s;
+    this.g.homeState = cam;
+    this.g.applyState(cam, instant);
+    if (!settings) return;
+    const g = this.g, d = this.plugin.data;
+    Object.assign(g.opts, settings.opts || {});
+    Object.assign(g.kinds, settings.kinds || {});
+    for (const [k, cb] of Object.entries(this.optCb || {})) cb.checked = !!g.opts[k];
+    for (const [k, cb] of Object.entries(this.kindCb || {})) cb.checked = !!g.kinds[k];
+    if (this.styleSel) { this.styleSel.value = g.opts.style; d.linkStyle = g.opts.style; }
+    if (this.bhSel) { this.bhSel.value = g.opts.bhStyle; d.bhStyle = g.opts.bhStyle; }
+    if (this.bjSel) { this.bjSel.value = g.opts.bhJet; d.bhJet = g.opts.bhJet; }
+    if (settings.quality && this.qualSel) {
+      this.qualSel.value = settings.quality;
+      g.setQuality(settings.quality);
+      d.quality = settings.quality;
+    }
+    this.syncControls();
+  }
+
+  savePreset() {
+    const name = (this.nameInput && this.nameInput.value.trim()) || this.presetSel.value;
+    if (!name) return;
+    this.plugin.data.presets[name] = Object.assign(this.g.getState(), { settings: this.getSettings() });
+    this.plugin.data.current = name;
+    this.plugin.saveData(this.plugin.data);
+    this.fillPresets();
+    if (this.nameInput) this.nameInput.value = "";
+    new Notice(`Preset "${name}" saved`);
+  }
+
+  deletePreset() {
+    const name = this.presetSel.value;
+    if (Object.keys(this.plugin.data.presets).length <= 1) return;
+    delete this.plugin.data.presets[name];
+    this.plugin.data.current = Object.keys(this.plugin.data.presets)[0];
+    this.plugin.saveData(this.plugin.data);
+    this.fillPresets();
+    this.applyPreset(this.plugin.data.presets[this.plugin.data.current]);
+  }
+
+  syncControls() {
+    if (!this.ctl) return;
+    const c = this.g.cam;
+    for (const k of Object.keys(this.ctl)) {
+      if (document.activeElement !== this.ctl[k]) this.ctl[k].value = c[k];
+    }
+  }
+
+  resize() {
+    if (!this.canvas || !this.canvas.parentElement) return;
+    const r = this.canvas.parentElement.getBoundingClientRect();
+    const win = this.canvas.ownerDocument.defaultView || window;
+    const dpr = Math.min(win.devicePixelRatio || 1, this.g.Q.dpr);
+    const w = Math.max(80, r.width), h = Math.max(80, r.height);
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.g.resize(w, h, dpr);
+  }
+
+  refresh() {
+    const files = this.app.vault.getMarkdownFiles().filter((f) => !EXCLUDE.test(f.path));
+    const headings = new Map();
+    const extra = { embed: new Set(), prop: new Set() };
+    const mc = this.app.metadataCache;
+    const addKind = (set, f, link) => {
+      const dest = mc.getFirstLinkpathDest(String(link).split("#")[0].split("|")[0], f.path);
+      if (dest && dest.path !== f.path) set.add(f.path < dest.path ? f.path + "|" + dest.path : dest.path + "|" + f.path);
+    };
+    for (const f of files) {
+      const cache = mc.getFileCache(f);
+      const hs = cache?.headings;
+      if (hs && hs.length) headings.set(f.path, hs.slice(0, 8).map((h) => ({ text: h.heading, level: h.level })));
+      for (const em of cache?.embeds || []) addKind(extra.embed, f, em.link);
+      for (const fl of cache?.frontmatterLinks || []) addKind(extra.prop, f, fl.link);
+    }
+    this.g.setGraph(files, mc.resolvedLinks, headings, extra);
+  }
+
+  ingest(ev) {
+    this.g.ingest(ev);
+  }
+
+  demo() {
+    const ns = this.g.nodes;
+    if (!ns.length) return;
+    const pick = (n) => Array.from({ length: n }, () => ns[Math.floor(Math.random() * ns.length)].path);
+    this.g.ingest({ type: "ai", query: "demo", paths: pick(12), intensity: 1 });
+  }
+
+  bindPointer() {
+    const c = this.canvas;
+    const pos = (e) => {
+      const r = c.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    let drag = null;
+    c.addEventListener("contextmenu", (e) => e.preventDefault());
+    c.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      c.setPointerCapture(e.pointerId);
+      const p = pos(e);
+      drag = { x: p.x, y: p.y, moved: false, pan: e.button === 2 || e.button === 1 || e.shiftKey };
+      this.g.camTween = null;
+      this.g.homing = false;
+    });
+    c.addEventListener("pointermove", (e) => {
+      const p = pos(e);
+      this.g.mouse = p;
+      if (drag) {
+        const dx = p.x - drag.x, dy = p.y - drag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+        if (drag.pan) this.g.panBy(dx, dy);
+        else {
+          this.g.cam.yaw += dx * 0.007;
+          this.g.cam.pitch = clamp(this.g.cam.pitch + dy * 0.007, -1.55, 1.55);
+        }
+        drag.x = p.x;
+        drag.y = p.y;
+      } else {
+        this.g.hover = this.g.hitTest(p.x, p.y);
+        c.classList.toggle("lg-pointer", !!this.g.hover);
+      }
+    });
+    c.addEventListener("pointerup", (e) => {
+      const p = pos(e);
+      if (drag && !drag.moved) {
+        const n = this.g.hitTest(p.x, p.y);
+        if (n) this.plugin.openNoteInMain(n.path, e.ctrlKey || e.metaKey);
+      }
+      drag = null;
+    });
+    c.addEventListener("pointerleave", () => {
+      if (!drag) this.g.hover = null;
+    });
+    c.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      const p = pos(e);
+      const n = this.g.hitTest(p.x, p.y);
+      if (n) {
+        this.g.follow = n;
+        this.g.homing = false;
+        const sz = n.r * 1.4 * n.sf * n.p;
+        this.g.camTween = Object.assign({}, this.g.cam, { zoom: clamp(32 / (sz * this.g.s0), 2.5, 30) });
+      } else {
+        this.goHome();
+      }
+    });
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.g.camTween = null;
+        const p = pos(e);
+        this.g.zoomAt(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+      },
+      { passive: false }
+    );
+  }
+
+  frame(t) {
+    const hidden = !this.canvas.isConnected || this.canvas.offsetParent === null;
+    const dt = Math.min(60, t - (this.last || t));
+    this.last = t;
+    if (hidden) {
+      this.last = 0;
+      this.hiddenTimer = setTimeout(() => (this.raf = requestAnimationFrame(this.frame)), 600);
+      return;
+    }
+    this.raf = requestAnimationFrame(this.frame);
+    const w0 = performance.now();
+    this.g.step(dt);
+    this.g.draw(this.ctx, t);
+    this.g.perf(performance.now() - w0, t);
+    if (this.g.qChanged) {
+      this.g.qChanged = false;
+      this.resize();
+    }
+    if ((this.n = (this.n || 0) + 1) % 20 === 0 && this.cfgPanel && !this.cfgPanel.hasClass("is-hidden")) {
+      this.syncControls();
+    }
+  }
+
+  onunload() {
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.timer);
+    clearTimeout(this.hiddenTimer);
+    this.plugin.views.delete(this);
+    if (this.ro) this.ro.disconnect();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Plugin: view registration, event ingestion + streaming interface     */
 /* ------------------------------------------------------------------ */
@@ -3062,8 +3625,16 @@ class LiveGraphPlugin extends Plugin {
     this.views = new Set();
     this.sse = new Set();
     this.registerView(VIEW_TYPE, (leaf) => new GalaxyView(leaf, this));
+    this.registerMarkdownCodeBlockProcessor("galaxy", (source, el, ctx) => {
+      ctx.addChild(new MiniGalaxyChild(el, this, source));
+    });
     this.addRibbonIcon("orbit", "Open Live Galaxy", () => this.openView());
     this.addCommand({ id: "open-live-graph", name: "Open Live Galaxy", callback: () => this.openView() });
+    this.addCommand({
+      id: "dock-todo-galaxy-corner",
+      name: "Dock Todo + Mini Galaxy on the right",
+      callback: () => this.ensureTodoCorner(true),
+    });
     this.addCommand({
       id: "open-live-graph-window",
       name: "Open Live Galaxy in its own window",
@@ -3097,6 +3668,17 @@ class LiveGraphPlugin extends Plugin {
 
     this.registerEvent(this.app.workspace.on("obsidian-local-rest-api:loaded", () => this.hookRestApi()));
     this.registerEvent(this.app.workspace.on("layout-change", () => this.hookSearchView()));
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.guardPopouts()));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.guardPopouts()));
+    this.seenLeaves = new Set();
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.redirectNew()));
+    this.registerEvent(this.app.workspace.on("file-open", () => this.redirectNew()));
+    this.app.workspace.onLayoutReady(() => this.markSeen());
+    const paneCmd = (id, name, fn) => this.addCommand({ id, name, callback: fn });
+    paneCmd("set-main-pane", "Set this pane as main (new tabs open here)", () => this.setPane("main"));
+    paneCmd("clear-main-pane", "Clear main pane", () => { this.data.mainGroup = null; this.saveData(this.data); new Notice("Main pane cleared"); });
+    paneCmd("lock-pane", "Lock this pane (no new tabs)", () => this.setPane("lock"));
+    paneCmd("unlock-pane", "Unlock this pane", () => this.setPane("unlock"));
     this.app.workspace.onLayoutReady(() => {
       let tries = 0;
       const iv = window.setInterval(() => {
@@ -3104,7 +3686,187 @@ class LiveGraphPlugin extends Plugin {
       }, 2000);
       this.registerInterval(iv);
       this.hookSearchView();
+      if (this.data.todoCorner !== false) {
+        window.setTimeout(() => this.ensureTodoCorner(false), 250);
+      }
     });
+  }
+
+  findMainParent() {
+    const ws = this.app.workspace;
+    if (this.data.mainGroup) {
+      const explicit = this.findGroup(this.data.mainGroup);
+      if (explicit) return explicit;
+    }
+    const locked = new Set(this.data.lockedGroups || []);
+    let fallback = null;
+    ws.iterateAllLeaves((l) => {
+      if (fallback || l.getRoot() !== ws.rootSplit || !l.parent) return;
+      const gid = this.groupOf(l);
+      const path = l.view?.file?.path || l.getViewState()?.state?.file;
+      if (gid && !locked.has(gid) && path !== "Todo.md") fallback = l.parent;
+    });
+    return fallback;
+  }
+
+  async openNoteInMain(notePath, newTab) {
+    await openNoteInWorkspace(this.app, this, notePath, newTab);
+  }
+
+  async ensureTodoCorner(forceCreate) {
+    const todoFile = this.app.vault.getAbstractFileByPath("Todo.md");
+    if (!todoFile) return;
+    if (!forceCreate && this.data.todoCorner !== true) {
+      try {
+        const text = await this.app.vault.cachedRead(todoFile);
+        if (!/^```galaxy\b/m.test(text)) return;
+      } catch (e) {
+        return;
+      }
+    }
+    const ws = this.app.workspace;
+    let todoLeaf = null;
+    ws.iterateAllLeaves((l) => {
+      const path = l.view?.file?.path || l.getViewState()?.state?.file;
+      if (!todoLeaf && path === "Todo.md") todoLeaf = l;
+    });
+    if (!todoLeaf) {
+      const rootKids = (ws.rootSplit && ws.rootSplit.children) || [];
+      if (ws.rootSplit && ws.rootSplit.direction === "vertical" && rootKids.length >= 2) {
+        const rightGroup = rootKids[rootKids.length - 1];
+        todoLeaf = ws.createLeafInParent(rightGroup, 0);
+      } else {
+        const base = ws.getMostRecentLeaf(ws.rootSplit) || ws.getLeaf(false);
+        todoLeaf = ws.createLeafBySplit(base, "vertical", false);
+      }
+      if (this.seenLeaves) this.seenLeaves.add(todoLeaf.id);
+      await todoLeaf.openFile(todoFile, { active: false, eState: { line: 10 } });
+    }
+    try {
+      todoLeaf.setPinned(true);
+      // Keep Live Preview cursor out of the top `galaxy` code block so it renders immediately as a 3D square
+      const ed = todoLeaf.view && todoLeaf.view.editor;
+      if (ed && typeof ed.getCursor === "function" && ed.getCursor().line < 9) {
+        ed.setCursor({ line: 10, ch: 0 });
+      }
+      // Lock the narrow right Todo column so new tabs open in the main left pane instead
+      if (todoLeaf.getRoot() === ws.rootSplit) {
+        const gid = this.groupOf(todoLeaf);
+        let hasOtherRootGroup = false;
+        ws.iterateAllLeaves((l) => {
+          if (l.getRoot() === ws.rootSplit && this.groupOf(l) && this.groupOf(l) !== gid) hasOtherRootGroup = true;
+        });
+        if (gid && hasOtherRootGroup) {
+          const locked = new Set(this.data.lockedGroups || []);
+          if (!locked.has(gid)) {
+            locked.add(gid);
+            this.data.lockedGroups = [...locked];
+            this.saveData(this.data);
+          }
+        }
+      }
+      if (forceCreate) ws.revealLeaf(todoLeaf);
+    } catch (e) {
+      /* non-fatal layout setup */
+    }
+  }
+
+  /* Pane routing: with a main pane set, tabs that newly appear elsewhere (root area and popouts) move into it; locked panes never keep new tabs. */
+  groupOf(leaf) {
+    return leaf && leaf.parent && leaf.parent.id ? leaf.parent.id : null;
+  }
+
+  markSeen() {
+    this.app.workspace.iterateAllLeaves((l) => this.seenLeaves.add(l.id));
+  }
+
+  setPane(kind) {
+    const leaf = this.app.workspace.activeLeaf || this.app.workspace.getMostRecentLeaf();
+    const gid = this.groupOf(leaf);
+    if (!gid) return new Notice("Could not identify this pane");
+    const locked = new Set(this.data.lockedGroups || []);
+    if (kind === "main") { this.data.mainGroup = gid; locked.delete(gid); }
+    else if (kind === "lock") { if (gid === this.data.mainGroup) return new Notice("This is the main pane; clear it first"); locked.add(gid); }
+    else locked.delete(gid);
+    this.data.lockedGroups = [...locked];
+    this.saveData(this.data);
+    new Notice(kind === "main" ? "Main pane set: new tabs open here" : kind === "lock" ? "Pane locked: new tabs go to the main pane" : "Pane unlocked");
+  }
+
+  findGroup(gid) {
+    let found = null;
+    this.app.workspace.iterateAllLeaves((l) => { if (!found && l.parent && l.parent.id === gid) found = l.parent; });
+    return found;
+  }
+
+  redirectNew() {
+    if (this.relocating || !this.seenLeaves) return;
+    const ws = this.app.workspace;
+    const main = this.data.mainGroup, locked = new Set(this.data.lockedGroups || []);
+    const moves = [];
+    ws.iterateAllLeaves((l) => {
+      if (this.seenLeaves.has(l.id) || !l.view) return;
+      const type = l.view.getViewType();
+      if (type === "empty") return;
+      this.seenLeaves.add(l.id);
+      const root = l.getRoot();
+      if (type === VIEW_TYPE || root === ws.leftSplit || root === ws.rightSplit) return;
+      const gid = this.groupOf(l);
+      if (!gid || gid === main) return;
+      if (main || locked.has(gid)) moves.push(l);
+    });
+    if (!moves.length) return;
+    const parent = this.findMainParent();
+    if (!parent) return;
+    this.relocating = true;
+    window.setTimeout(async () => {
+      try {
+        for (const l of moves) {
+          const target = ws.createLeafInParent(parent, -1);
+          this.seenLeaves.add(target.id);
+          await target.setViewState(Object.assign({}, l.getViewState(), { active: true }));
+          l.detach();
+          ws.revealLeaf(target);
+        }
+      } catch (e) {
+        /* keep the tab where it is on failure */
+      } finally {
+        this.relocating = false;
+      }
+    }, 0);
+  }
+
+  /* A popout that shows the galaxy stays galaxy-only: anything else that lands in it is moved to the main window. */
+  guardPopouts() {
+    if (this.data.lockPopout === false || this.guarding) return;
+    const ws = this.app.workspace;
+    const docs = new Set();
+    for (const v of this.views) if (v.containerEl.ownerDocument !== document) docs.add(v.containerEl.ownerDocument);
+    if (!docs.size) return;
+    const strays = [];
+    ws.iterateAllLeaves((l) => {
+      if (l.view && l.view.getViewType() !== VIEW_TYPE && docs.has(l.view.containerEl.ownerDocument)) strays.push(l);
+    });
+    if (!strays.length) return;
+    this.guarding = true;
+    window.setTimeout(async () => {
+      try {
+        for (const l of strays) {
+          const state = l.getViewState();
+          const main = ws.getMostRecentLeaf(ws.rootSplit);
+          const pane = (this.data.mainGroup && this.findGroup(this.data.mainGroup)) || (main && main.parent);
+          const target = pane ? ws.createLeafInParent(pane, -1) : ws.getLeaf("window");
+          this.seenLeaves.add(target.id);
+          await target.setViewState(Object.assign({}, state, { active: true }));
+          l.detach();
+          ws.revealLeaf(target);
+        }
+      } catch (e) {
+        /* leave the stray tab where it is rather than lose it */
+      } finally {
+        this.guarding = false;
+      }
+    }, 0);
   }
 
   /* Observe authenticated Local REST API calls (agents/MCP) and show them as usage events. */
