@@ -3090,6 +3090,13 @@ async function openNoteInWorkspace(app, plugin, notePath, newTab) {
     if (path === "Todo.md" || l.getViewState?.()?.pinned || (gid && locked.has(gid))) return false;
     return !pane || l.parent === pane;
   });
+  if (!leaf && !newTab && typeof ws.getLeavesOfType === "function") {
+    leaf = ws.getLeavesOfType("empty").find((l) => {
+      if (l.getRoot() !== ws.rootSplit) return false;
+      const gid = l.parent && l.parent.id ? l.parent.id : null;
+      return !(gid && locked.has(gid)) && (!pane || l.parent === pane);
+    });
+  }
   if (!leaf) {
     const parent = pane || ws.getMostRecentLeaf(ws.rootSplit)?.parent;
     leaf = parent ? ws.createLeafInParent(parent, -1) : ws.getLeaf("tab");
@@ -3765,7 +3772,10 @@ class LiveGraphPlugin extends Plugin {
   findMainParent() {
     const ws = this.app.workspace;
     if (this.data.mainGroup) {
-      const explicit = this.findGroup(this.data.mainGroup);
+      let explicit = null;
+      ws.iterateAllLeaves((l) => {
+        if (!explicit && l.getRoot() === ws.rootSplit && l.parent && l.parent.id === this.data.mainGroup) explicit = l.parent;
+      });
       if (explicit) return explicit;
     }
     const locked = new Set(this.data.lockedGroups || []);
@@ -3787,7 +3797,7 @@ class LiveGraphPlugin extends Plugin {
   async ensureTodoCorner(forceCreate) {
     const ws = this.app.workspace;
     const todoFile = this.app.vault.getAbstractFileByPath("Todo.md");
-    if (!todoFile) return;
+    if (!todoFile || !ws.rightSplit) return;
     if (forceCreate) {
       this.data.todoCorner = true;
       this.saveData(this.data);
@@ -3802,56 +3812,96 @@ class LiveGraphPlugin extends Plugin {
       }
     }
 
-    let todoLeaf = null;
+    // Migrate/remove any Todo.md or MiniGalaxyView leaves that landed in rootSplit (main editor tabs)
+    const rootMini = [];
+    const rootTodo = [];
+    const otherRoot = [];
+    const staleGroupIds = new Set(this.data.autoLockedGroups || []);
     ws.iterateAllLeaves((l) => {
+      if (l.getRoot() !== ws.rootSplit) return;
+      const type = l.view?.getViewType?.() || l.getViewState?.()?.type;
       const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
-      if (!todoLeaf && path === "Todo.md") todoLeaf = l;
+      if (type === MINI_VIEW_TYPE) {
+        if (this.groupOf(l)) staleGroupIds.add(this.groupOf(l));
+        rootMini.push(l);
+      } else if (path === "Todo.md") {
+        if (this.groupOf(l)) staleGroupIds.add(this.groupOf(l));
+        rootTodo.push(l);
+      } else {
+        otherRoot.push(l);
+      }
     });
 
-    if (todoLeaf && forceCreate) {
-      const rootKids = (ws.rootSplit && ws.rootSplit.children) || [];
-      const sharesMainTabs =
-        rootKids.length === 1 &&
-        todoLeaf.parent &&
-        Array.isArray(todoLeaf.parent.children) &&
-        todoLeaf.parent.children.length > 1;
-      if (sharesMainTabs) {
-        todoLeaf.detach();
-        todoLeaf = null;
+    if (staleGroupIds.size && Array.isArray(this.data.lockedGroups)) {
+      const cleaned = this.data.lockedGroups.filter((id) => !staleGroupIds.has(id));
+      if (cleaned.length !== this.data.lockedGroups.length || this.data.autoLockedGroups?.length) {
+        this.data.lockedGroups = cleaned;
+        this.data.autoLockedGroups = [];
+        this.saveData(this.data);
       }
     }
 
-    if (!todoLeaf) {
-      const rootKids = (ws.rootSplit && ws.rootSplit.children) || [];
-      if (ws.rootSplit && ws.rootSplit.direction === "vertical" && rootKids.length >= 2) {
-        const rightBranch = rootKids[rootKids.length - 1];
-        const targetParent =
-          rightBranch.type === "split" && Array.isArray(rightBranch.children) && rightBranch.children.length
-            ? rightBranch.children[rightBranch.children.length - 1]
-            : rightBranch;
-        todoLeaf = ws.createLeafInParent(targetParent, -1);
+    for (const l of rootMini) l.detach();
+    if (rootTodo.length) {
+      if (otherRoot.length > 0) {
+        for (const l of rootTodo) l.detach();
       } else {
-        const base = ws.getMostRecentLeaf(ws.rootSplit) || ws.getLeaf(false);
-        todoLeaf = ws.createLeafBySplit(base, "vertical", false);
-        if (
-          ws.rootSplit &&
-          Array.isArray(ws.rootSplit.children) &&
-          ws.rootSplit.children.length === 2 &&
-          typeof ws.rootSplit.children[0]?.setDimension === "function" &&
-          typeof ws.rootSplit.children[1]?.setDimension === "function"
-        ) {
-          ws.rootSplit.children[0].setDimension(72);
-          ws.rootSplit.children[1].setDimension(28);
-        }
+        const keep = rootTodo[0];
+        keep.setPinned?.(false);
+        await keep.setViewState({ type: "empty", state: {}, pinned: false });
+        for (const l of rootTodo.slice(1)) l.detach();
       }
-      if (this.seenLeaves && todoLeaf.id) this.seenLeaves.add(todoLeaf.id);
-      await todoLeaf.openFile(todoFile, { active: false });
     }
 
-    // Ensure a dedicated MiniGalaxyView pane is split horizontally ABOVE Todo.md so Todo scrolls independently
-    let miniLeaf = ws.getLeavesOfType(MINI_VIEW_TYPE)[0] || null;
+    // If leftSplit was stretched across the window while Todo lived in rootSplit, restore normal sidebar width
+    if (
+      (rootMini.length || rootTodo.length) &&
+      ws.leftSplit &&
+      !ws.leftSplit.collapsed &&
+      typeof ws.leftSplit.setSize === "function" &&
+      (ws.leftSplit.size || 0) > Math.max(420, ((typeof window !== "undefined" && window.innerWidth) || 1600) * 0.42)
+    ) {
+      ws.leftSplit.setSize(280);
+    }
+
+    // Locate or create Todo.md (bottom) + MiniGalaxyView (top) inside Obsidian's Right Sidebar (`ws.rightSplit`)
+    let todoLeaf = null;
+    let miniLeaf = null;
+    ws.iterateAllLeaves((l) => {
+      if (l.getRoot() !== ws.rightSplit) return;
+      const type = l.view?.getViewType?.() || l.getViewState?.()?.type;
+      const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
+      if (!todoLeaf && path === "Todo.md") todoLeaf = l;
+      if (!miniLeaf && type === MINI_VIEW_TYPE) miniLeaf = l;
+    });
+
+    let createdTodo = false;
+    if (!todoLeaf) {
+      todoLeaf = ws.getRightLeaf(false);
+      if (!todoLeaf) return;
+      createdTodo = true;
+      if (this.seenLeaves && todoLeaf.id) this.seenLeaves.add(todoLeaf.id);
+      await todoLeaf.setViewState({
+        type: "markdown",
+        state: { file: "Todo.md", mode: "source", source: false },
+        pinned: true,
+        active: false,
+      });
+    }
+
+    if (createdTodo || forceCreate) {
+      const defaultHelpers = new Set(["backlink", "outgoing-link", "tag", "all-properties", "outline", "empty"]);
+      const toDetach = [];
+      ws.iterateAllLeaves((l) => {
+        if (l.getRoot() !== ws.rightSplit || l === todoLeaf || l === miniLeaf) return;
+        const type = l.view?.getViewType?.() || l.getViewState?.()?.type;
+        if (!l.getViewState?.()?.pinned && defaultHelpers.has(type)) toDetach.push(l);
+      });
+      for (const l of toDetach) l.detach();
+    }
+
     let createdMini = false;
-    if (miniLeaf && forceCreate && miniLeaf.parent === todoLeaf.parent) {
+    if (miniLeaf && miniLeaf.parent === todoLeaf.parent) {
       miniLeaf.detach();
       miniLeaf = null;
     }
@@ -3863,13 +3913,23 @@ class LiveGraphPlugin extends Plugin {
     }
 
     try {
-      todoLeaf.setPinned(true);
-      miniLeaf.setPinned(true);
-      if (createdMini || forceCreate) {
-        const splitParent = miniLeaf.parent && miniLeaf.parent.parent;
-        const colW = todoLeaf.parent?.containerEl?.getBoundingClientRect?.().width || 290;
-        const totH = splitParent?.containerEl?.getBoundingClientRect?.().height || 900;
-        const pct = Math.round(clamp(((colW + 30) / Math.max(320, totH)) * 100, 24, 46));
+      todoLeaf.setPinned?.(true);
+      miniLeaf.setPinned?.(true);
+      if (createdTodo || createdMini || forceCreate || ws.rightSplit.collapsed) {
+        if (
+          typeof ws.rightSplit.setSize === "function" &&
+          (ws.rightSplit.collapsed || (ws.rightSplit.size || 0) > 360 || (ws.rightSplit.size || 0) < 240)
+        ) {
+          ws.rightSplit.setSize(310);
+        }
+        if (ws.rightSplit.collapsed && typeof ws.rightSplit.expand === "function") {
+          ws.rightSplit.expand();
+        }
+      }
+      if (createdMini || createdTodo || forceCreate) {
+        const colW = ws.rightSplit.size || todoLeaf.parent?.containerEl?.getBoundingClientRect?.().width || 310;
+        const totH = ws.rightSplit.containerEl?.getBoundingClientRect?.().height || ((typeof window !== "undefined" && window.innerHeight) || 900);
+        const pct = Math.round(clamp(((colW + 28) / Math.max(320, totH)) * 100, 24, 44));
         if (
           miniLeaf.parent !== todoLeaf.parent &&
           typeof miniLeaf.parent?.setDimension === "function" &&
@@ -3879,35 +3939,7 @@ class LiveGraphPlugin extends Plugin {
           todoLeaf.parent.setDimension(100 - pct);
         }
       }
-      // Lock both the top mini-galaxy pane and the bottom Todo pane so new tabs always route to the main left editor
-      const locked = new Set(this.data.lockedGroups || []);
-      let changedLock = false;
-      for (const leaf of [miniLeaf, todoLeaf]) {
-        if (leaf.getRoot() !== ws.rootSplit) continue;
-        const gid = this.groupOf(leaf);
-        let hasUnlockedMain = false;
-        ws.iterateAllLeaves((l) => {
-          const otherGid = this.groupOf(l);
-          if (
-            l.getRoot() === ws.rootSplit &&
-            otherGid &&
-            otherGid !== this.groupOf(miniLeaf) &&
-            otherGid !== this.groupOf(todoLeaf)
-          ) {
-            hasUnlockedMain = true;
-          }
-        });
-        if (gid && hasUnlockedMain && !locked.has(gid)) {
-          locked.add(gid);
-          changedLock = true;
-        }
-      }
-      if (changedLock) {
-        this.data.lockedGroups = [...locked];
-        this.saveData(this.data);
-      }
       ws.requestSaveLayout?.();
-      if (forceCreate) ws.revealLeaf(todoLeaf);
     } catch (e) {
       /* non-fatal layout setup */
     }
@@ -3952,7 +3984,12 @@ class LiveGraphPlugin extends Plugin {
       if (type === "empty") return;
       this.seenLeaves.add(l.id);
       const root = l.getRoot();
-      if (type === VIEW_TYPE || type === MINI_VIEW_TYPE || root === ws.leftSplit || root === ws.rightSplit) return;
+      if (type === VIEW_TYPE || type === MINI_VIEW_TYPE || root === ws.leftSplit) return;
+      if (root === ws.rightSplit) {
+        const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
+        if (this.data.todoCorner && type === "markdown" && path !== "Todo.md") moves.push(l);
+        return;
+      }
       const gid = this.groupOf(l);
       if (!gid || gid === main) return;
       if (main || locked.has(gid)) moves.push(l);

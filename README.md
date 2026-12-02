@@ -58,9 +58,9 @@ Use the ribbon icon or run **Open Live Galaxy** from Obsidian's command palette.
 
 To use a separate window, run **Open Live Galaxy in its own window**. A drag bar appears at the top when you move the pointer over it.
 
-### Split Mini Galaxy above Todo.md or embed in a note
+### Split Mini Galaxy above Todo.md in the right sidebar or embed in a note
 
-Run **Dock Todo + Mini Galaxy on the right** from the command palette (or add `cssclasses: [todo-panel]` to `Todo.md`) to place a dedicated **Mini Galaxy** pane in a horizontal split directly above `Todo.md` in the right column. `Todo.md` scrolls independently underneath while the galaxy stays fixed at the top-right, with a `⚙` overlay drawer for presets and view settings, `⌂` reset, and `⤢` to open the full galaxy in the main editor pane. Run **Undock Mini Live Galaxy corner** to close the top split.
+Run **Dock Live Galaxy + Todo split on the right** from the command palette (or add `cssclasses: [todo-panel]` to `Todo.md`) to place a dedicated **Mini Galaxy** pane on top and `Todo.md` underneath inside Obsidian's **Right Sidebar** (separate from your main editor tabs). `Todo.md` scrolls independently without editor tab bars or view headers, while the galaxy stays fixed at the top-right with a `⚙` overlay drawer for presets and view settings, `⌂` reset, and `⤢` to open the full galaxy in the main editor pane. Run **Undock Mini Live Galaxy corner** to close the top split.
 
 You can also embed a 1:1 square galaxy inline in any note with a `galaxy` code block:
 

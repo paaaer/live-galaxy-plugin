@@ -82,8 +82,26 @@ body.lg-solo-window .workspace-split .workspace-leaf-resize-handle { display: no
 .lg-dragbar button:hover { color: #fff; }
 body:not(.lg-solo-window) .lg-dragbar { display: none; }
 
-/* dedicated split-pane mini galaxy (`live-graph-mini`, docked above Todo.md) */
+/* dedicated split-pane mini galaxy (`live-graph-mini`, docked in right sidebar above Todo.md) */
 .workspace-leaf-content[data-type="live-graph-mini"] > .view-header { display: none !important; }
+.mod-right-split .workspace-tabs:has(.workspace-leaf-content[data-type="live-graph-mini"]):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container {
+  background: #02020a !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
+}
+.mod-right-split .workspace-tabs:not(.mod-top):not(.mod-top-right-space):not(.vt-mod-top-right-space):has(.workspace-leaf-content[data-type="live-graph-mini"]):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container {
+  display: none !important;
+}
+.mod-right-split .workspace-tabs:has(.workspace-leaf-content[data-type="live-graph-mini"]):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container .workspace-tab-header-container-inner,
+.mod-right-split .workspace-tabs:has(.workspace-leaf-content[data-type="live-graph-mini"]):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container .workspace-tab-header-new-tab,
+.mod-right-split .workspace-tabs:has(.workspace-leaf-content[data-type="live-graph-mini"]):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container .workspace-tab-header-tab-list {
+  display: none !important;
+}
+/* hide tab strip & view-header on the docked Todo panel beneath the galaxy */
+.mod-right-split .workspace-tabs:has(.markdown-source-view.todo-panel, .markdown-preview-view.todo-panel):not(:has(.workspace-tab-header:nth-child(2))) > .workspace-tab-header-container,
+.workspace-leaf-content:has(.markdown-source-view.todo-panel, .markdown-preview-view.todo-panel) > .view-header {
+  display: none !important;
+}
 .lg-mini-pane-view {
   padding: 0 !important;
   overflow: hidden !important;

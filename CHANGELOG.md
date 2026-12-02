@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.2 - 2026-12-02
+
+- Move the docked `MiniGalaxyView` + `Todo.md` stack out of `rootSplit` editor tabs and into Obsidian's dedicated **Right Sidebar (`ws.rightSplit`)**, automatically migrating any existing `Todo.md` / `MiniGalaxyView` tabs from `rootSplit` so `Todo.md` never behaves as a standard editor tab or shows up in Vertical Tabs.
+- Hide redundant tab strips and `.view-header` chrome on the docked `MiniGalaxyView` and `Todo.md` sidebar panes, and automatically redirect any stray markdown note tabs out of `ws.rightSplit` into the center main editor.
+
 ## 2.5.1 - 2026-12-01
 
 - Add a dedicated `MiniGalaxyView` (`live-graph-mini`) split pane that docks **above** `Todo.md` in a horizontal split (`createLeafBySplit(todoLeaf, "horizontal", true)`), keeping the mini-galaxy stationary at the top-right while `Todo.md` scrolls independently below it.
