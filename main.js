@@ -681,7 +681,8 @@ class Galaxy {
     this.homing = false;
   }
 
-  zoomAt(factor, mx, my) {
+  zoomAt(factor, mx, my, keepGoal) {
+    if (!keepGoal) this.zoomGoal = null;
     const c = this.cam;
     const nz = clamp(c.zoom * factor, 0.15, 40);
     if (!this.follow) {
@@ -696,6 +697,28 @@ class Galaxy {
       this.homing = false;
     }
     c.zoom = nz;
+  }
+
+  // Wheel notches are discrete; spread each one over several frames
+  zoomSmooth(factor, mx, my) {
+    const c = this.cam;
+    const cur = this.zoomGoal ?? c.zoom;
+    this.zoomGoal = clamp(cur * factor, 0.15, 40);
+    this.zoomAnchor = { x: mx, y: my };
+  }
+
+  stepZoom(dt) {
+    if (this.camTween) this.zoomGoal = null;
+    if (this.zoomGoal == null) return;
+    const c = this.cam;
+    const k = 1 - Math.exp(-dt / 90);
+    const next = c.zoom * Math.pow(this.zoomGoal / c.zoom, k);
+    if (Math.abs(Math.log(this.zoomGoal / next)) < 0.001) {
+      this.zoomAt(this.zoomGoal / c.zoom, this.zoomAnchor.x,       this.zoomAnchor.y, true);
+      this.zoomGoal = null;
+    } else {
+      this.zoomAt(next / c.zoom, this.zoomAnchor.x, this.zoomAnchor.y, true);
+    }
   }
 
   loadUsage(obj) {
@@ -724,6 +747,7 @@ class Galaxy {
       if (n.hid && !hid) n.heat = Math.max(n.heat, 0.9);
       n.hid = hid;
     }
+    this.stepZoom(dt);
     if (this.camTween) {
       const t = this.camTween;
       let done = true;
@@ -3034,7 +3058,7 @@ class GalaxyView extends ItemView {
         e.preventDefault();
         this.g.camTween = null;
         const p = pos(e);
-        this.g.zoomAt(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+        this.g.zoomSmooth(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
       },
       { passive: false }
     );
@@ -3603,7 +3627,7 @@ class MiniGalaxyChild extends MarkdownRenderChild {
         e.stopPropagation();
         this.g.camTween = null;
         const p = pos(e);
-        this.g.zoomAt(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
+        this.g.zoomSmooth(Math.exp(-e.deltaY * 0.0015), p.x, p.y);
       },
       { passive: false }
     );
