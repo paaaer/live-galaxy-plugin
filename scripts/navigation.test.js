@@ -25,8 +25,8 @@ const context = {
   cancelAnimationFrame: () => {},
   performance,
 };
-vm.runInNewContext(source + "\nmodule.exports.__test = { GalaxyView, MiniGalaxyChild, DEFAULT_PRESETS };", context);
-const { GalaxyView, MiniGalaxyChild, DEFAULT_PRESETS } = context.module.exports.__test;
+vm.runInNewContext(source + "\nmodule.exports.__test = { GalaxyView, MiniGalaxyView, MiniGalaxyChild, LiveGraphPlugin, MINI_VIEW_TYPE, DEFAULT_PRESETS };", context);
+const { GalaxyView, MiniGalaxyView, MiniGalaxyChild, LiveGraphPlugin, MINI_VIEW_TYPE, DEFAULT_PRESETS } = context.module.exports.__test;
 
 class Element {
   constructor(tag = "div", options = {}) {
@@ -197,3 +197,66 @@ test("note opening never overwrites Todo.md or locked panes", async () => {
   assert.equal(calls[0][0], "create");
   assert.equal(calls[1][0], "open");
 });
+
+test("ensureTodoCorner splits Todo.md horizontally with MiniGalaxyView fixed on top", async () => {
+  const splits = [];
+  const states = [];
+  const rootSplit = { type: "split" };
+  const mainGroup = { id: "main-left", type: "tabs", parent: rootSplit, children: [] };
+  const todoGroup = { id: "todo-bottom", type: "tabs", parent: rootSplit, dimension: 32, containerEl: { clientWidth: 290, clientHeight: 800 } };
+  const miniGroup = { id: "mini-top", type: "tabs", parent: null, dimension: 50 };
+  const rightSplit = { id: "right-col", type: "split", direction: "horizontal", parent: rootSplit, children: [miniGroup, todoGroup], containerEl: { clientHeight: 860 } };
+  miniGroup.parent = rightSplit;
+  todoGroup.parent = rightSplit;
+  rootSplit.children = [mainGroup, rightSplit];
+
+  const mainLeaf = { parent: mainGroup, getRoot: () => rootSplit, view: { getViewType: () => "markdown", file: { path: "Note.md" } } };
+  mainGroup.children.push(mainLeaf);
+  const todoFile = { path: "Todo.md" };
+  const todoLeaf = {
+    parent: todoGroup,
+    getRoot: () => rootSplit,
+    view: { getViewType: () => "markdown", file: todoFile },
+    setPinned(v) { this.pinned = v; },
+  };
+  const miniLeaf = {
+    parent: miniGroup,
+    getRoot: () => rootSplit,
+    view: { getViewType: () => MINI_VIEW_TYPE },
+    async setViewState(st) { states.push(st); },
+    setPinned(v) { this.pinned = v; },
+  };
+
+  const plugin = Object.create(LiveGraphPlugin.prototype);
+  plugin.data = { lockedGroups: [] };
+  plugin.saveData = async () => {};
+  plugin.app = {
+    vault: {
+      getAbstractFileByPath: (p) => (p === "Todo.md" ? todoFile : null),
+      cachedRead: async () => "---\ncssclasses:\n  - todo-panel\n---\n- [ ] Task\n",
+    },
+    workspace: {
+      rootSplit,
+      requestSaveLayout() {},
+      iterateAllLeaves(cb) { [mainLeaf, todoLeaf].forEach(cb); },
+      getLeavesOfType: () => [],
+      createLeafBySplit(leaf, dir, before) {
+        splits.push([leaf, dir, before]);
+        return miniLeaf;
+      },
+    },
+  };
+
+  await plugin.ensureTodoCorner(false);
+  assert.equal(splits.length, 1);
+  assert.equal(splits[0][0], todoLeaf);
+  assert.equal(splits[0][1], "horizontal");
+  assert.equal(splits[0][2], true);
+  assert.equal(states[0].type, MINI_VIEW_TYPE);
+  assert.equal(states[0].pinned, true);
+  assert.equal(plugin.data.todoCorner, true);
+  assert.ok(plugin.data.lockedGroups.includes("todo-bottom"));
+  assert.ok(plugin.data.lockedGroups.includes("mini-top"));
+  assert.equal(plugin.findMainParent(), mainGroup);
+});
+

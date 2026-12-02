@@ -3,6 +3,7 @@ const obsidian = require("obsidian");
 const { Plugin, ItemView, Notice, MarkdownRenderChild } = obsidian;
 
 const VIEW_TYPE = "live-graph-view";
+const MINI_VIEW_TYPE = "live-graph-mini";
 const EXCLUDE = /(^|\/)(Passwords|\.github|\.obsidian)(\/|$)/i;
 const GROUP_HUES = { Companies: 205, Work: 285, Learning: 172, Scratch: 28, TaskNotes: 340, Templates: 255 };
 const EVENT_TYPES = {
@@ -3104,14 +3105,16 @@ async function openNoteInWorkspace(app, plugin, notePath, newTab) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Embedded mini square galaxy (` ```galaxy ` code block in Todo.md)    */
+/* Mini Live Galaxy: dedicated split pane (`live-graph-mini`) + block   */
 /* ------------------------------------------------------------------ */
 class MiniGalaxyChild extends MarkdownRenderChild {
-  constructor(containerEl, plugin, source) {
+  constructor(containerEl, plugin, source, paneMode = false, registerEvt = null) {
     super(containerEl);
     this.plugin = plugin;
     this.app = plugin.app;
     this.source = source || "";
+    this.paneMode = !!paneMode;
+    this.regEvent = registerEvt || ((ref) => this.registerEvent(ref));
     this.g = new Galaxy();
     this.g.mini = true;
     this.timer = null;
@@ -3131,16 +3134,22 @@ class MiniGalaxyChild extends MarkdownRenderChild {
 
   onload() {
     const cfg = this.parseConfig();
-    const root = this.containerEl.createDiv({ cls: "lg-mini-wrap" });
-    // Prevent Live Preview (CodeMirror) from moving the text cursor into the code fence when interacting with canvas or config controls
-    const stopEditor = (e) => e.stopPropagation();
-    root.addEventListener("mousedown", stopEditor);
-    root.addEventListener("click", stopEditor);
-    root.addEventListener("keydown", stopEditor);
-
-    const wrap = root.createDiv({ cls: "lg-mini-square" });
+    let root, wrap;
+    if (this.paneMode) {
+      this.containerEl.addClass("lg-mini-pane-view");
+      root = wrap = this.containerEl.createDiv({ cls: "lg-mini-pane" });
+    } else {
+      root = this.containerEl.createDiv({ cls: "lg-mini-wrap" });
+      // Prevent Live Preview (CodeMirror) from moving the text cursor into the code fence when interacting with canvas or config controls
+      const stopEditor = (e) => e.stopPropagation();
+      root.addEventListener("mousedown", stopEditor);
+      root.addEventListener("click", stopEditor);
+      root.addEventListener("keydown", stopEditor);
+      wrap = root.createDiv({ cls: "lg-mini-square" });
+    }
     this.canvas = wrap.createEl("canvas");
     this.ctx = this.canvas.getContext("2d");
+    this.canvas.tabIndex = 0;
 
     // Always-visible top-left configuration button (matches full Live Galaxy's top-left Galaxy panel)
     const cfgBtn = wrap.createEl("button", {
@@ -3163,8 +3172,10 @@ class MiniGalaxyChild extends MarkdownRenderChild {
       this.plugin.openView();
     });
 
-    // Collapsible configuration drawer directly below the 1:1 square so the galaxy stays fully visible while tweaking sliders
-    this.cfgPanel = root.createDiv({ cls: "lg-mini-config is-hidden" });
+    // Collapsible configuration drawer (overlay inside split pane; stacked below square in markdown code blocks)
+    this.cfgPanel = root.createDiv({
+      cls: this.paneMode ? "lg-mini-config lg-mini-config-overlay is-hidden" : "lg-mini-config is-hidden",
+    });
     cfgBtn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -3173,6 +3184,20 @@ class MiniGalaxyChild extends MarkdownRenderChild {
       cfgBtn.toggleClass("is-active", open);
       if (open) this.syncControls();
     });
+    if (this.paneMode) {
+      wrap.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (e.target && e.target.closest && e.target.closest("input, textarea, select")) return;
+        if (!this.cfgPanel.hasClass("is-hidden")) {
+          this.cfgPanel.addClass("is-hidden");
+          cfgBtn.toggleClass("is-active", false);
+        } else {
+          this.goHome();
+        }
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    }
 
     this.buildConfigUI(this.cfgPanel);
 
@@ -3210,11 +3235,11 @@ class MiniGalaxyChild extends MarkdownRenderChild {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.refresh(), 400);
     };
-    this.registerEvent(this.app.vault.on("create", sched));
-    this.registerEvent(this.app.vault.on("delete", sched));
-    this.registerEvent(this.app.vault.on("rename", sched));
-    this.registerEvent(this.app.metadataCache.on("resolved", sched));
-    this.registerEvent(this.app.metadataCache.on("changed", sched));
+    this.regEvent(this.app.vault.on("create", sched));
+    this.regEvent(this.app.vault.on("delete", sched));
+    this.regEvent(this.app.vault.on("rename", sched));
+    this.regEvent(this.app.metadataCache.on("resolved", sched));
+    this.regEvent(this.app.metadataCache.on("changed", sched));
 
     this.plugin.views.add(this);
     this.refresh();
@@ -3609,6 +3634,41 @@ class MiniGalaxyChild extends MarkdownRenderChild {
   }
 }
 
+class MiniGalaxyView extends ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.mini = null;
+  }
+  getViewType() { return MINI_VIEW_TYPE; }
+  getDisplayText() { return "Live Galaxy"; }
+  getIcon() { return "orbit"; }
+
+  async onOpen() {
+    this.contentEl.empty();
+    this.mini = new MiniGalaxyChild(this.contentEl, this.plugin, "", true, (ref) => this.registerEvent(ref));
+    this.mini.onload();
+    this.registerInterval(window.setInterval(() => {
+      if (!this.mini || !this.mini.g.usageDirty) return;
+      this.mini.g.usageDirty = false;
+      this.plugin.data.usage = this.mini.g.exportUsage();
+      this.plugin.saveData(this.plugin.data);
+    }, 30000));
+  }
+
+  async onClose() {
+    if (this.mini) {
+      if (this.mini.g.usageDirty) {
+        this.mini.g.usageDirty = false;
+        this.plugin.data.usage = this.mini.g.exportUsage();
+        this.plugin.saveData(this.plugin.data);
+      }
+      this.mini.onunload();
+      this.mini = null;
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Plugin: view registration, event ingestion + streaming interface     */
 /* ------------------------------------------------------------------ */
@@ -3625,6 +3685,7 @@ class LiveGraphPlugin extends Plugin {
     this.views = new Set();
     this.sse = new Set();
     this.registerView(VIEW_TYPE, (leaf) => new GalaxyView(leaf, this));
+    this.registerView(MINI_VIEW_TYPE, (leaf) => new MiniGalaxyView(leaf, this));
     this.registerMarkdownCodeBlockProcessor("galaxy", (source, el, ctx) => {
       ctx.addChild(new MiniGalaxyChild(el, this, source));
     });
@@ -3632,8 +3693,17 @@ class LiveGraphPlugin extends Plugin {
     this.addCommand({ id: "open-live-graph", name: "Open Live Galaxy", callback: () => this.openView() });
     this.addCommand({
       id: "dock-todo-galaxy-corner",
-      name: "Dock Todo + Mini Galaxy on the right",
+      name: "Dock Live Galaxy + Todo split on the right",
       callback: () => this.ensureTodoCorner(true),
+    });
+    this.addCommand({
+      id: "undock-todo-galaxy-corner",
+      name: "Undock Mini Live Galaxy corner",
+      callback: () => {
+        this.data.todoCorner = false;
+        this.saveData(this.data);
+        this.app.workspace.detachLeavesOfType(MINI_VIEW_TYPE);
+      },
     });
     this.addCommand({
       id: "open-live-graph-window",
@@ -3703,8 +3773,9 @@ class LiveGraphPlugin extends Plugin {
     ws.iterateAllLeaves((l) => {
       if (fallback || l.getRoot() !== ws.rootSplit || !l.parent) return;
       const gid = this.groupOf(l);
-      const path = l.view?.file?.path || l.getViewState()?.state?.file;
-      if (gid && !locked.has(gid) && path !== "Todo.md") fallback = l.parent;
+      const type = l.view?.getViewType?.() || l.getViewState?.()?.type;
+      const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
+      if (gid && !locked.has(gid) && path !== "Todo.md" && type !== MINI_VIEW_TYPE) fallback = l.parent;
     });
     return fallback;
   }
@@ -3714,57 +3785,128 @@ class LiveGraphPlugin extends Plugin {
   }
 
   async ensureTodoCorner(forceCreate) {
+    const ws = this.app.workspace;
     const todoFile = this.app.vault.getAbstractFileByPath("Todo.md");
     if (!todoFile) return;
-    if (!forceCreate && this.data.todoCorner !== true) {
+    if (forceCreate) {
+      this.data.todoCorner = true;
+      this.saveData(this.data);
+    } else if (this.data.todoCorner !== true && ws.getLeavesOfType(MINI_VIEW_TYPE).length === 0) {
       try {
         const text = await this.app.vault.cachedRead(todoFile);
-        if (!/^```galaxy\b/m.test(text)) return;
+        if (!/\btodo-panel\b/.test(text) && !/^```galaxy\b/m.test(text)) return;
+        this.data.todoCorner = true;
+        this.saveData(this.data);
       } catch (e) {
         return;
       }
     }
-    const ws = this.app.workspace;
+
     let todoLeaf = null;
     ws.iterateAllLeaves((l) => {
-      const path = l.view?.file?.path || l.getViewState()?.state?.file;
+      const path = l.view?.file?.path || l.getViewState?.()?.state?.file;
       if (!todoLeaf && path === "Todo.md") todoLeaf = l;
     });
+
+    if (todoLeaf && forceCreate) {
+      const rootKids = (ws.rootSplit && ws.rootSplit.children) || [];
+      const sharesMainTabs =
+        rootKids.length === 1 &&
+        todoLeaf.parent &&
+        Array.isArray(todoLeaf.parent.children) &&
+        todoLeaf.parent.children.length > 1;
+      if (sharesMainTabs) {
+        todoLeaf.detach();
+        todoLeaf = null;
+      }
+    }
+
     if (!todoLeaf) {
       const rootKids = (ws.rootSplit && ws.rootSplit.children) || [];
       if (ws.rootSplit && ws.rootSplit.direction === "vertical" && rootKids.length >= 2) {
-        const rightGroup = rootKids[rootKids.length - 1];
-        todoLeaf = ws.createLeafInParent(rightGroup, 0);
+        const rightBranch = rootKids[rootKids.length - 1];
+        const targetParent =
+          rightBranch.type === "split" && Array.isArray(rightBranch.children) && rightBranch.children.length
+            ? rightBranch.children[rightBranch.children.length - 1]
+            : rightBranch;
+        todoLeaf = ws.createLeafInParent(targetParent, -1);
       } else {
         const base = ws.getMostRecentLeaf(ws.rootSplit) || ws.getLeaf(false);
         todoLeaf = ws.createLeafBySplit(base, "vertical", false);
-      }
-      if (this.seenLeaves) this.seenLeaves.add(todoLeaf.id);
-      await todoLeaf.openFile(todoFile, { active: false, eState: { line: 10 } });
-    }
-    try {
-      todoLeaf.setPinned(true);
-      // Keep Live Preview cursor out of the top `galaxy` code block so it renders immediately as a 3D square
-      const ed = todoLeaf.view && todoLeaf.view.editor;
-      if (ed && typeof ed.getCursor === "function" && ed.getCursor().line < 9) {
-        ed.setCursor({ line: 10, ch: 0 });
-      }
-      // Lock the narrow right Todo column so new tabs open in the main left pane instead
-      if (todoLeaf.getRoot() === ws.rootSplit) {
-        const gid = this.groupOf(todoLeaf);
-        let hasOtherRootGroup = false;
-        ws.iterateAllLeaves((l) => {
-          if (l.getRoot() === ws.rootSplit && this.groupOf(l) && this.groupOf(l) !== gid) hasOtherRootGroup = true;
-        });
-        if (gid && hasOtherRootGroup) {
-          const locked = new Set(this.data.lockedGroups || []);
-          if (!locked.has(gid)) {
-            locked.add(gid);
-            this.data.lockedGroups = [...locked];
-            this.saveData(this.data);
-          }
+        if (
+          ws.rootSplit &&
+          Array.isArray(ws.rootSplit.children) &&
+          ws.rootSplit.children.length === 2 &&
+          typeof ws.rootSplit.children[0]?.setDimension === "function" &&
+          typeof ws.rootSplit.children[1]?.setDimension === "function"
+        ) {
+          ws.rootSplit.children[0].setDimension(72);
+          ws.rootSplit.children[1].setDimension(28);
         }
       }
+      if (this.seenLeaves && todoLeaf.id) this.seenLeaves.add(todoLeaf.id);
+      await todoLeaf.openFile(todoFile, { active: false });
+    }
+
+    // Ensure a dedicated MiniGalaxyView pane is split horizontally ABOVE Todo.md so Todo scrolls independently
+    let miniLeaf = ws.getLeavesOfType(MINI_VIEW_TYPE)[0] || null;
+    let createdMini = false;
+    if (miniLeaf && forceCreate && miniLeaf.parent === todoLeaf.parent) {
+      miniLeaf.detach();
+      miniLeaf = null;
+    }
+    if (!miniLeaf) {
+      miniLeaf = ws.createLeafBySplit(todoLeaf, "horizontal", true);
+      createdMini = true;
+      if (this.seenLeaves && miniLeaf.id) this.seenLeaves.add(miniLeaf.id);
+      await miniLeaf.setViewState({ type: MINI_VIEW_TYPE, active: false, pinned: true });
+    }
+
+    try {
+      todoLeaf.setPinned(true);
+      miniLeaf.setPinned(true);
+      if (createdMini || forceCreate) {
+        const splitParent = miniLeaf.parent && miniLeaf.parent.parent;
+        const colW = todoLeaf.parent?.containerEl?.getBoundingClientRect?.().width || 290;
+        const totH = splitParent?.containerEl?.getBoundingClientRect?.().height || 900;
+        const pct = Math.round(clamp(((colW + 30) / Math.max(320, totH)) * 100, 24, 46));
+        if (
+          miniLeaf.parent !== todoLeaf.parent &&
+          typeof miniLeaf.parent?.setDimension === "function" &&
+          typeof todoLeaf.parent?.setDimension === "function"
+        ) {
+          miniLeaf.parent.setDimension(pct);
+          todoLeaf.parent.setDimension(100 - pct);
+        }
+      }
+      // Lock both the top mini-galaxy pane and the bottom Todo pane so new tabs always route to the main left editor
+      const locked = new Set(this.data.lockedGroups || []);
+      let changedLock = false;
+      for (const leaf of [miniLeaf, todoLeaf]) {
+        if (leaf.getRoot() !== ws.rootSplit) continue;
+        const gid = this.groupOf(leaf);
+        let hasUnlockedMain = false;
+        ws.iterateAllLeaves((l) => {
+          const otherGid = this.groupOf(l);
+          if (
+            l.getRoot() === ws.rootSplit &&
+            otherGid &&
+            otherGid !== this.groupOf(miniLeaf) &&
+            otherGid !== this.groupOf(todoLeaf)
+          ) {
+            hasUnlockedMain = true;
+          }
+        });
+        if (gid && hasUnlockedMain && !locked.has(gid)) {
+          locked.add(gid);
+          changedLock = true;
+        }
+      }
+      if (changedLock) {
+        this.data.lockedGroups = [...locked];
+        this.saveData(this.data);
+      }
+      ws.requestSaveLayout?.();
       if (forceCreate) ws.revealLeaf(todoLeaf);
     } catch (e) {
       /* non-fatal layout setup */
@@ -3810,7 +3952,7 @@ class LiveGraphPlugin extends Plugin {
       if (type === "empty") return;
       this.seenLeaves.add(l.id);
       const root = l.getRoot();
-      if (type === VIEW_TYPE || root === ws.leftSplit || root === ws.rightSplit) return;
+      if (type === VIEW_TYPE || type === MINI_VIEW_TYPE || root === ws.leftSplit || root === ws.rightSplit) return;
       const gid = this.groupOf(l);
       if (!gid || gid === main) return;
       if (main || locked.has(gid)) moves.push(l);
@@ -3845,7 +3987,7 @@ class LiveGraphPlugin extends Plugin {
     if (!docs.size) return;
     const strays = [];
     ws.iterateAllLeaves((l) => {
-      if (l.view && l.view.getViewType() !== VIEW_TYPE && docs.has(l.view.containerEl.ownerDocument)) strays.push(l);
+      if (l.view && l.view.getViewType() !== VIEW_TYPE && l.view.getViewType() !== MINI_VIEW_TYPE && docs.has(l.view.containerEl.ownerDocument)) strays.push(l);
     });
     if (!strays.length) return;
     this.guarding = true;
@@ -4062,12 +4204,14 @@ class LiveGraphPlugin extends Plugin {
     const ws = this.app.workspace;
     const existing = ws.getLeavesOfType(VIEW_TYPE)[0];
     if (existing) {
-      this.app.workspace.revealLeaf(existing);
+      ws.revealLeaf(existing);
       return;
     }
-    const leaf = this.app.workspace.getLeaf("tab");
+    const parent = this.findMainParent();
+    const leaf = parent ? ws.createLeafInParent(parent, -1) : ws.getLeaf("tab");
+    if (this.seenLeaves && leaf.id) this.seenLeaves.add(leaf.id);
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    this.app.workspace.revealLeaf(leaf);
+    ws.revealLeaf(leaf);
   }
 
   onunload() {
@@ -4080,6 +4224,7 @@ class LiveGraphPlugin extends Plugin {
     }
     this.stopServer();
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+    this.app.workspace.detachLeavesOfType(MINI_VIEW_TYPE);
   }
 }
 

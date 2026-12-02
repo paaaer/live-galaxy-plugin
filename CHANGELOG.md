@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.1 - 2026-12-01
+
+- Add a dedicated `MiniGalaxyView` (`live-graph-mini`) split pane that docks **above** `Todo.md` in a horizontal split (`createLeafBySplit(todoLeaf, "horizontal", true)`), keeping the mini-galaxy stationary at the top-right while `Todo.md` scrolls independently below it.
+- Add floating overlay mode (`.lg-mini-config-overlay`) for the `⚙` settings drawer in `MiniGalaxyView`, plus `Undock Mini Live Galaxy corner` command and `openView()` main-pane routing so clicking `⤢` or the ribbon icon opens the full `Live Galaxy` view in the main editor pane without affecting the corner pane.
+
 ## 2.5.0 - 2026-12-01
 
 - Add embedded square mini-galaxy via ```` ```galaxy ```` Markdown code blocks, with a top-left `⚙` button that opens a collapsible configuration and presets drawer directly below the square, plus `⌂` reset and `⤢` open full view buttons.

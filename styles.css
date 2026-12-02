@@ -82,7 +82,32 @@ body.lg-solo-window .workspace-split .workspace-leaf-resize-handle { display: no
 .lg-dragbar button:hover { color: #fff; }
 body:not(.lg-solo-window) .lg-dragbar { display: none; }
 
-/* embedded mini square galaxy (` ```galaxy ` block, e.g. at top of Todo.md) */
+/* dedicated split-pane mini galaxy (`live-graph-mini`, docked above Todo.md) */
+.workspace-leaf-content[data-type="live-graph-mini"] > .view-header { display: none !important; }
+.lg-mini-pane-view {
+  padding: 0 !important;
+  overflow: hidden !important;
+  position: relative;
+  background: #02020a;
+}
+.lg-mini-pane {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #02020a;
+}
+.lg-mini-pane canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+.lg-mini-pane canvas.lg-pointer { cursor: pointer; }
+.lg-mini-pane canvas:focus { outline: none; }
+.lg-mini-pane:hover .lg-mini-cfg-btn,
+.lg-mini-pane:hover .lg-mini-actions { opacity: 1; }
+
+/* embedded mini square galaxy (` ```galaxy ` block) */
 .lg-mini-wrap {
   width: 100%;
   max-width: 340px;
@@ -170,6 +195,17 @@ body:not(.lg-solo-window) .lg-dragbar { display: none; }
   border: 1px solid rgba(160, 150, 255, 0.25);
   color: #cfd6ff;
   font-size: 11px;
+}
+.lg-mini-config.lg-mini-config-overlay {
+  position: absolute;
+  top: 32px;
+  left: 6px;
+  right: 6px;
+  margin-top: 0;
+  max-height: calc(100% - 38px);
+  z-index: 4;
+  background: rgba(10, 8, 26, 0.78);
+  backdrop-filter: blur(4px);
 }
 .lg-mini-config.is-hidden { display: none !important; }
 .lg-mini-config .lg-row { gap: 3px 5px; margin: 3px 0; }
